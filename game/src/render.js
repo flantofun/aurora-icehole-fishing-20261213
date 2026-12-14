@@ -1,10 +1,12 @@
-// render.js — painting the frozen lake: aurora sky, ice cross-section,
-// the underwater world, seven readable fish silhouettes, HUD, catch log
-// and gear shop. The water is never hidden behind the interface.
+// render.js — painting the frozen lake: aurora sky (erupting in the
+// Aurora Storm), ice cross-section, the underwater world, seven readable
+// fish silhouettes, combo/storm HUD, species album, catch log, gear shop
+// and the legendary-catch celebration. Water is never hidden by the UI.
 
 import { SPECIES, speciesById } from './species.js';
 import { SPOTS, clockLabel } from './lake.js';
-import { GEAR_SHOP, currentSpot, currentPhase, gradeNight, statsOf } from './state.js';
+import { GEAR_SHOP, currentSpot, currentPhase, gradeNight, statsOf,
+  stormAt, comboMultiplier, albumCount } from './state.js';
 
 export const VIEW_W = 1280;
 export const VIEW_H = 800;
@@ -93,7 +95,18 @@ function drawSky(ctx, run, now) {
     ctx.beginPath(); ctx.arc(moonX + cx, moonY + cy, cr, 0, 6.29); ctx.fill();
   }
 
-  drawAurora(ctx, phase.aurora, now);
+  const storm = stormAt(run.minute);
+  drawAurora(ctx, storm ? 1.45 : phase.aurora, now);
+  if (storm) {
+    // Wind-driven snow streaks: the storm reads even in a still frame.
+    ctx.strokeStyle = 'rgba(220,255,240,0.5)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 46; i++) {
+      const x = ((i * 211 + now * 260) % (PANEL_X + 120)) - 60;
+      const y = (i * 67 + now * 90) % 290;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 34, y + 9); ctx.stroke();
+    }
+  }
 
   // Far shore: mountain ridge and pine silhouettes.
   ctx.fillStyle = 'rgba(16,30,52,0.85)';
@@ -704,7 +717,7 @@ function drawHookedFish(ctx, run, now) {
   const h = run.hooked;
   const p = hookedPoint(run, now);
   const surging = h.surge > 0;
-  const sizeScale = 0.75 + (h.kg / h.species.maxKg) * 0.55;
+  const sizeScale = 0.85 + (h.kg / h.species.maxKg) * 0.8; // giants look giant
   if (surging) {
     ctx.strokeStyle = 'rgba(255,80,64,0.85)';
     ctx.lineWidth = 4;
@@ -743,7 +756,7 @@ function drawHud(ctx, run, now, ui) {
   });
   // Catch counter and coins, always visible.
   text(ctx, 'CATCH ' + run.catchLog.length, PANEL_X - 30, 40, 22, '#ffe9a8', 'right', '700');
-  text(ctx, run.totalValue + 'c fish · purse ' + run.coins, PANEL_X - 30, 66, 16, '#d8ecfa', 'right');
+  text(ctx, run.totalValue + ' coins of fish', PANEL_X - 30, 66, 16, '#d8ecfa', 'right');
 
   // Night progress: dusk to dawn.
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
@@ -753,11 +766,38 @@ function drawHud(ctx, run, now, ui) {
   ctx.fillStyle = grad;
   rr(ctx, 14, 82, (PANEL_X - 28) * Math.min(1, run.minute / 840), 7, 3); ctx.fill();
 
+  // Event pills: Aurora Storm and combo streak, readable at a glance.
+  let pillX = 14;
+  if (!run.shopOpen && stormAt(run.minute)) {
+    const label = 'AURORA STORM x2 COINS · rare fish rising · til 02:30';
+    const w = 30 + label.length * 8.6;
+    const pulse = 0.82 + Math.sin(now * 5) * 0.18;
+    ctx.fillStyle = 'rgba(16,90,64,' + (0.88 * pulse) + ')';
+    rr(ctx, pillX, 96, w, 34, 17); ctx.fill();
+    ctx.strokeStyle = '#40ffb0'; ctx.lineWidth = 2;
+    rr(ctx, pillX, 96, w, 34, 17); ctx.stroke();
+    text(ctx, label, pillX + w / 2, 119, 17, '#d8ffe9', 'center', '700');
+    pillX += w + 12;
+  }
+  if (!run.shopOpen && run.streak >= 2) {
+    const mult = comboMultiplier(run.streak);
+    const label = 'COMBO x' + run.streak + ' · +' + Math.round((mult - 1) * 100) + '% coins';
+    const w = 30 + label.length * 8.6;
+    ctx.fillStyle = 'rgba(96,44,8,0.92)';
+    rr(ctx, pillX, 96, w, 34, 17); ctx.fill();
+    ctx.strokeStyle = '#ffb03a'; ctx.lineWidth = 2;
+    rr(ctx, pillX, 96, w, 34, 17); ctx.stroke();
+    text(ctx, label, pillX + w / 2, 119, 17, '#ffe2b0', 'center', '700');
+  }
+
   if (run.messageT > 0 && run.message) {
     ctx.fillStyle = 'rgba(6,18,32,0.78)';
     const w = Math.min(PANEL_X - 80, 24 + run.message.length * 9.2);
-    rr(ctx, (PANEL_X - w) / 2, 100, w, 38, 12); ctx.fill();
-    text(ctx, run.message, PANEL_X / 2, 125, 19, '#fff3d0', 'center', '600');
+    const pills = !run.shopOpen && (stormAt(run.minute) || run.streak >= 2);
+    const my = pills ? 140 : 100;
+    const mx = pills ? Math.min(PANEL_X - w - 14, 500) : (PANEL_X - w) / 2;
+    rr(ctx, mx, my, w, 38, 12); ctx.fill();
+    text(ctx, run.message, mx + w / 2, my + 25, 19, '#fff3d0', 'center', '600');
   }
 
   // Cast power meter.
@@ -827,14 +867,14 @@ function drawCatchLogPanel(ctx, run) {
   text(ctx, run.catchLog.length + ' fish · ' + run.totalValue + ' coins', x + 22, 68, 17, '#ffd98a', 'left', '700');
   text(ctx, 'purse: ' + run.coins + ' coins', x + 22, 92, 15, '#9fc4d8');
 
-  const entries = run.catchLog.slice(-7).reverse();
+  const entries = run.catchLog.slice(-6).reverse();
   if (!entries.length) {
     text(ctx, 'The log is empty.', x + 22, 140, 16, '#7fa4ba');
     text(ctx, 'First fish of the night', x + 22, 164, 16, '#7fa4ba');
     text(ctx, 'is still down there…', x + 22, 188, 16, '#7fa4ba');
   }
   entries.forEach((entry, i) => {
-    const y = 128 + i * 50;
+    const y = 126 + i * 47;
     const sp = speciesById(entry.speciesId);
     ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.09)';
     rr(ctx, x + 14, y - 24, VIEW_W - x - 28, 46, 10); ctx.fill();
@@ -845,11 +885,30 @@ function drawCatchLogPanel(ctx, run) {
     text(ctx, '+' + entry.coins, VIEW_W - 26, y + 2, 17, '#ffd98a', 'right', '700');
   });
 
-  const gearY = 128 + 7 * 50 + 18;
+  // Species album: seven silhouettes, lit as each species is landed.
+  const albumY = 126 + 6 * 47 + 8;
+  const found = new Set(run.catchLog.map((c) => c.speciesId));
+  text(ctx, 'SPECIES ALBUM', x + 22, albumY, 15, '#bfe9ff', 'left', '700');
+  text(ctx, albumCount(run) + ' / 7', VIEW_W - 26, albumY, 16,
+    albumCount(run) === 7 ? '#ffd23a' : '#ffd98a', 'right', '700');
+  Object.keys(SPECIES).forEach((id, i) => {
+    const cx = x + 31 + i * 41;
+    const cy = albumY + 24;
+    ctx.fillStyle = found.has(id) ? 'rgba(255,217,138,0.16)' : 'rgba(255,255,255,0.05)';
+    rr(ctx, cx - 18, cy - 15, 36, 30, 8); ctx.fill();
+    if (found.has(id)) {
+      drawFish(ctx, cx, cy, 25, 1, SPECIES[id], 1.2, {});
+    } else {
+      drawFish(ctx, cx, cy, 25, 1, SPECIES[id], 1.2, { silhouette: true });
+      text(ctx, '?', cx, cy + 5, 14, '#7fa4ba', 'center', '700');
+    }
+  });
+
+  const gearY = albumY + 62;
   text(ctx, 'GEAR', x + 22, gearY, 17, '#bfe9ff', 'left', '700');
   text(ctx, '[B] shop', VIEW_W - 26, gearY, 15, '#ffd98a', 'right', '700');
   GEAR_SHOP.forEach((item, i) => {
-    const y = gearY + 24 + i * 22;
+    const y = gearY + 23 + i * 21;
     const owned = run.owned.has(item.id);
     const label = item.id === 'chum'
       ? (run.chum > 0 ? '✓ ' : '· ') + item.name + (run.chum > 0 ? ' x' + run.chum : '')
@@ -859,7 +918,7 @@ function drawCatchLogPanel(ctx, run) {
     if (!owned) text(ctx, item.price + 'c', VIEW_W - 26, y, 14, '#9fc4d8', 'right');
   });
 
-  const helpY = gearY + 24 + GEAR_SHOP.length * 22 + 24;
+  const helpY = gearY + 23 + GEAR_SHOP.length * 21 + 22;
   ctx.fillStyle = 'rgba(255,220,130,0.10)';
   rr(ctx, x + 14, helpY - 22, VIEW_W - x - 28, 62, 10); ctx.fill();
   text(ctx, 'LEGEND: Moon Sturgeon', x + 24, helpY, 15, '#cfe0ff', 'left', '700');
@@ -901,22 +960,69 @@ function drawCatchCard(ctx, run, now) {
   if (run.phase !== 'caught' || !run.lastCatch) return;
   const entry = run.lastCatch;
   const sp = speciesById(entry.speciesId);
-  // The fish itself, flopping on the ice by the hole.
-  drawFish(ctx, HOLE_X + 150, ICE_Y - 16, FISH_LENGTH[entry.speciesId] * 0.9, 1, sp, now,
-    { thrash: true, glow: entry.speciesId === 'moon' ? '#b9c8ff' : entry.speciesId === 'koi' ? '#ffd23a' : null });
-  const x = 250, y = 420, w = 470, h = 210;
-  ctx.fillStyle = 'rgba(8,24,38,0.93)';
-  rr(ctx, x, y, w, h, 20); ctx.fill();
-  ctx.strokeStyle = entry.trophy ? '#ffd23a' : 'rgba(140,220,255,0.6)';
-  ctx.lineWidth = 3;
-  rr(ctx, x, y, w, h, 20); ctx.stroke();
-  text(ctx, entry.trophy ? '★ TROPHY CATCH ★' : 'LANDED!', x + w / 2, y + 46, 24,
-    entry.trophy ? '#ffd23a' : '#8ae8b0', 'center', '700');
-  drawFish(ctx, x + w / 2, y + 96, 170, 1, sp, now, {});
-  text(ctx, entry.name + ' — ' + entry.kg.toFixed(1) + ' kg', x + w / 2, y + 152, 25, '#ffffff', 'center', '700');
-  text(ctx, '+' + entry.coins + ' coins · log: ' + run.catchLog.length + ' fish, ' + run.totalValue + ' coins',
-    x + w / 2, y + 182, 17, '#ffd98a', 'center');
-  text(ctx, 'SPACE to keep fishing', x + w / 2, y + h + 30, 16, '#d8ecfa', 'center');
+  const legend = entry.speciesId === 'moon';
+  const big = legend || entry.trophy || entry.speciesId === 'koi';
+  // Celebration rays behind the card for trophy / rare / legend catches.
+  if (big) {
+    const cx = PANEL_X / 2, cy = 520;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(now * 0.12);
+    for (let i = 0; i < 18; i++) {
+      ctx.rotate((Math.PI * 2) / 18);
+      ctx.fillStyle = i % 2 ? 'rgba(255,210,58,0.10)' : 'rgba(120,255,200,0.07)';
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(430, -26); ctx.lineTo(430, 26);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    // Deterministic sparkles so the moment reads in a still screenshot.
+    for (let i = 0; i < 42; i++) {
+      const a = i * 2.39996;
+      const r = 90 + ((i * 97) % 300);
+      const sx = cx + Math.cos(a) * r * 1.25;
+      const sy = cy + Math.sin(a) * r * 0.72;
+      const tw = 0.45 + 0.55 * Math.abs(Math.sin(now * 3 + i));
+      ctx.globalAlpha = tw;
+      ctx.fillStyle = i % 3 ? '#ffd98a' : '#8affd8';
+      ctx.beginPath(); ctx.arc(sx, sy, 2 + (i % 3), 0, 6.29); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // The fish itself, flopping on the ice by the hole — giants sprawl.
+  drawFish(ctx, HOLE_X + 170, ICE_Y - 20,
+    FISH_LENGTH[entry.speciesId] * (legend ? 1.35 : 0.95), 1, sp, now,
+    { thrash: true, glow: legend ? '#b9c8ff' : entry.speciesId === 'koi' ? '#ffd23a' : null });
+  const x = 196, y = 398, w = 580, h = 244;
+  ctx.fillStyle = 'rgba(8,24,38,0.94)';
+  rr(ctx, x, y, w, h, 22); ctx.fill();
+  ctx.strokeStyle = legend ? '#cfe0ff' : entry.trophy ? '#ffd23a' : 'rgba(140,220,255,0.6)';
+  ctx.lineWidth = legend ? 4 : 3;
+  rr(ctx, x, y, w, h, 22); ctx.stroke();
+  const headline = legend ? '★ LEGEND LANDED ★'
+    : entry.trophy ? '★ TROPHY CATCH ★' : 'LANDED!';
+  text(ctx, headline, x + w / 2, y + 48, legend ? 34 : 26,
+    legend ? '#cfe0ff' : entry.trophy ? '#ffd23a' : '#8ae8b0', 'center', '700');
+  drawFish(ctx, x + w / 2, y + 132, legend ? 280 : 190, 1, sp, now,
+    { glow: legend ? '#b9c8ff' : null });
+  if (entry.newSpecies) {
+    const label = 'NEW SPECIES · ALBUM ' + albumCount(run) + '/7';
+    const bw = 26 + label.length * 8.4;
+    ctx.fillStyle = 'rgba(16,90,64,0.95)';
+    rr(ctx, x + w / 2 - bw / 2, y + 60, bw, 28, 14); ctx.fill();
+    ctx.strokeStyle = '#40ffb0'; ctx.lineWidth = 1.8;
+    rr(ctx, x + w / 2 - bw / 2, y + 60, bw, 28, 14); ctx.stroke();
+    text(ctx, label, x + w / 2, y + 80, 15.5, '#d8ffe9', 'center', '700');
+  }
+  text(ctx, entry.name + ' — ' + entry.kg.toFixed(1) + ' kg', x + w / 2, y + 186, 27, '#ffffff', 'center', '700');
+  const parts = ['+' + entry.coins + ' coins'];
+  if (entry.baseCoins && entry.baseCoins !== entry.coins) {
+    parts.push('base ' + entry.baseCoins);
+    if (entry.combo > 1) parts.push('combo x' + entry.streak + ' (' + entry.combo + 'x)');
+    if (entry.storm > 1) parts.push('STORM x2');
+  }
+  text(ctx, parts.join(' · '), x + w / 2, y + 216, 18, '#ffd98a', 'center', '700');
+  text(ctx, 'SPACE to keep fishing', x + w / 2, y + h + 32, 16, '#d8ecfa', 'center');
 }
 
 function drawTitle(ctx, run, now) {
@@ -933,13 +1039,15 @@ function drawTitle(ctx, run, now) {
     'TAP SPACE to jig · strike when the bobber drowns (!)',
     'HOLD to reel, RELEASE when the fish surges and the line glows red',
     '1 / 2 / 3 switch holes · B gear shop · X recast',
+    'Chain catches for COMBO multipliers · fill the 7-species ALBUM',
+    '01:00 the AURORA STORM hits: rare fish rise, every catch pays x2',
   ];
   lines.forEach((line, i) => {
     text(ctx, line, PANEL_X / 2, 300 + i * 34, 20, i < 2 ? '#d8ecfa' : '#ffe9a8', 'center');
   });
   const pulse = 0.75 + Math.sin(now * 3) * 0.25;
   ctx.globalAlpha = pulse;
-  text(ctx, 'press ENTER or click to drill your first hole', PANEL_X / 2, 592, 24, '#ffffff', 'center', '700');
+  text(ctx, 'press ENTER or click to drill your first hole', PANEL_X / 2, 640, 24, '#ffffff', 'center', '700');
   ctx.globalAlpha = 1;
 }
 
@@ -960,16 +1068,17 @@ function drawDawn(ctx, run) {
   const rows = [
     ['Fish landed', String(grade.count)],
     ['Species found', grade.kinds + ' / 7'],
+    ['Best combo', 'x' + grade.bestStreak],
     ['Catch value', grade.totalValue + ' coins'],
     ['Lines snapped', String(run.stats.snapped)],
     ['Fish escaped', String(run.stats.escaped)],
   ];
   rows.forEach(([label, value], i) => {
-    const y = 416 + i * 40;
+    const y = 404 + i * 38;
     text(ctx, label, 406, y, 20, '#9fc4d8');
     text(ctx, value, 726, y, 20, '#ffffff', 'right', '700');
   });
-  text(ctx, 'press R for another night', 566, 668, 22, '#ffe9a8', 'center', '700');
+  text(ctx, 'press R for another night', 566, 684, 22, '#ffe9a8', 'center', '700');
 }
 
 export function drawGame(ctx, run, ui) {

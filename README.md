@@ -7,7 +7,10 @@
 A side-view ice-fishing night: aurora overhead, the whole underwater
 world visible beneath the ice, and one legend — the Moon Sturgeon —
 that only stirs at Aurora Peak over the Deep Crack. Fish from 17:00
-dusk to 07:00 dawn, fill the catch log, and spend the haul on gear.
+dusk to 07:00 dawn, chain a combo streak, fill the seven-species
+album, spend the haul on gear — and be on deep water at 01:00 when
+the **Aurora Storm** hits: rare fish rise, bites come fast, and every
+landed fish pays double until 02:30.
 
 ## How to play
 
@@ -27,7 +30,12 @@ Open `game/index.html` in a desktop browser — fully offline, no build.
   Warm Mittens, Aurora Lantern, and repeatable Chum Buckets — every
   purchase changes the fishing.
 - Seven species with distinct silhouettes, weights, prices and fights;
-  the catch log and tonight's total are always on screen.
+  the catch log, tonight's total and the species album (lit silhouettes
+  as each species lands) are always on screen.
+- **Combo streaks**: consecutive landed fish pay 1.25x / 1.4x / 1.5x;
+  a snapped line or an escape breaks the streak. Stack a x5 combo into
+  the Aurora Storm and the legend pays triple — trophy and legend
+  catches get a full celebration card with the payout breakdown.
 - Dawn grades the night S/A/B/C/D. `X` recast, `P` pause, `M` mute,
   `R` another night.
 

@@ -1,6 +1,7 @@
 // state.js — the rules of one night on the ice. Pure logic, no DOM:
 // charge a cast, jig the bait, read the bite, play the tension, land the
-// fish, spend the catch at the gear shop, face the dawn grade.
+// fish, build a combo streak, ride the Aurora Storm, spend the catch at
+// the gear shop, face the dawn grade.
 
 import { SPECIES, speciesById, rollWeightKg, catchValueCoins, isTrophy } from './species.js';
 import { SPOTS, NIGHT_LENGTH_MIN, phaseAt, clockLabel, pickSpeciesId } from './lake.js';
@@ -41,6 +42,28 @@ export function gearStats(owned) {
   };
 }
 
+// The Aurora Storm: a 90-minute window inside Aurora Peak (01:00-02:30)
+// when the sky erupts, rare fish rise, bites come fast and every landed
+// fish pays double. The night's one scheduled spectacle — be on deep
+// water with a combo running when it hits.
+export const STORM_FROM_MIN = 480; // 01:00
+export const STORM_TO_MIN = 570;   // 02:30
+export function stormAt(minute) {
+  return minute >= STORM_FROM_MIN && minute < STORM_TO_MIN;
+}
+export function stormMultiplier(minute) { return stormAt(minute) ? 2 : 1; }
+
+// Combo streak: consecutive landed fish multiply the payout. A snap or
+// an escape breaks the streak; a missed bite does not.
+export function comboMultiplier(streak) {
+  return streak >= 5 ? 1.5 : streak >= 3 ? 1.4 : streak >= 2 ? 1.25 : 1;
+}
+
+// Species album progress: how many of the seven are in the log.
+export function albumCount(run) {
+  return new Set(run.catchLog.map((c) => c.speciesId)).size;
+}
+
 // Cast power 0..1 maps to bait depth; gear stretches the same throw deeper.
 export function castDepth01(power, stats, spot) {
   const reach = (0.18 + power * 0.82) * stats.depthScale;
@@ -65,6 +88,7 @@ export function createNight(seed) {
     bait: null, // {depth01, x, y, jig, interest, biteIn, nibble}
     hooked: null, // {species, kg, distance, stamina, tension, surge, surgeIn, slack, snap}
     lastCatch: null,
+    streak: 0, bestStreak: 0, stormSeen: false,
     message: '', messageT: 0,
     events: [],
     ambient: [],
@@ -149,7 +173,8 @@ export function biteDelaySeconds(run, depth01) {
   const phase = currentPhase(run);
   const lively = phase.id === 'dusk' || phase.id === 'aurora' ? 0.75 : 1.0;
   const deepBonus = 1 - depth01 * 0.25;
-  return (5.5 + run.rng() * 6) * lively * deepBonus;
+  const stormRush = stormAt(run.minute) ? 0.55 : 1.0;
+  return (5.5 + run.rng() * 6) * lively * deepBonus * stormRush;
 }
 
 export function retrieveBait(run) {
@@ -205,6 +230,8 @@ export function strikeHook(run) {
 
 function loseFish(run, why) {
   const name = run.hooked ? run.hooked.species.name : 'fish';
+  const brokeStreak = run.streak;
+  run.streak = 0;
   run.hooked = null;
   run.bait = null;
   run.phase = 'idle';
@@ -215,17 +242,23 @@ function loseFish(run, why) {
     run.stats.escaped++;
     say(run, 'Slack line — the ' + name + ' shook the hook free.');
   }
-  run.events.push({ type: why });
+  run.events.push({ type: why, brokeStreak });
 }
 
 export function landCatch(run) {
   const hooked = run.hooked;
-  const coins = catchValueCoins(hooked.species, hooked.kg);
+  const baseCoins = catchValueCoins(hooked.species, hooked.kg);
+  run.streak++;
+  run.bestStreak = Math.max(run.bestStreak, run.streak);
+  const combo = comboMultiplier(run.streak);
+  const storm = stormMultiplier(run.minute);
+  const coins = Math.round(baseCoins * combo * storm);
+  const newSpecies = !run.catchLog.some((c) => c.speciesId === hooked.species.id);
   const entry = {
     speciesId: hooked.species.id,
     name: hooked.species.name,
     kg: Math.round(hooked.kg * 10) / 10,
-    coins,
+    coins, baseCoins, combo, storm, streak: run.streak, newSpecies,
     trophy: isTrophy(hooked.species, hooked.kg),
     clock: clockLabel(run.minute),
   };
@@ -238,7 +271,8 @@ export function landCatch(run) {
   run.phase = 'caught';
   run.stats.landed++;
   run.events.push({ type: 'catch', entry });
-  say(run, entry.name + ' ' + entry.kg.toFixed(1) + ' kg — +' + coins + ' coins!');
+  const bonus = (storm > 1 ? ' STORM x2!' : '') + (combo > 1 ? ' COMBO x' + run.streak + '!' : '');
+  say(run, entry.name + ' ' + entry.kg.toFixed(1) + ' kg — +' + coins + ' coins!' + bonus);
   return entry;
 }
 
@@ -309,12 +343,14 @@ export function gradeNight(run) {
   const count = run.catchLog.length;
   const kinds = new Set(run.catchLog.map((c) => c.speciesId)).size;
   const legend = run.catchLog.some((c) => c.speciesId === 'moon');
-  const score = run.totalValue + count * 18 + kinds * 30 + (legend ? 400 : 0);
+  const score = run.totalValue + count * 18 + kinds * 30
+    + (run.bestStreak || 0) * 25 + (kinds === 7 ? 250 : 0) + (legend ? 400 : 0);
   const grade = legend || score >= 950 ? 'S'
     : score >= 620 ? 'A'
     : score >= 360 ? 'B'
     : score >= 160 ? 'C' : 'D';
-  return { grade, score, count, kinds, legend, totalValue: run.totalValue };
+  return { grade, score, count, kinds, legend, totalValue: run.totalValue,
+    bestStreak: run.bestStreak || 0 };
 }
 
 function say(run, text) {
@@ -327,7 +363,13 @@ function say(run, text) {
 export function updateNight(run, dt, input = {}) {
   if (run.paused || run.phase === 'title' || run.phase === 'dawn') return;
   if (run.messageT > 0) run.messageT -= dt;
+  const wasStorm = stormAt(run.minute);
   if (!run.shopOpen) run.minute += dt * 3;
+  if (!wasStorm && stormAt(run.minute) && !run.stormSeen) {
+    run.stormSeen = true;
+    run.events.push({ type: 'storm' });
+    say(run, 'AURORA STORM! Rare fish rising — every catch pays x2 until 02:30!');
+  }
   if (run.minute >= NIGHT_LENGTH_MIN && run.phase !== 'reeling' && run.phase !== 'caught') {
     run.minute = NIGHT_LENGTH_MIN;
     run.phase = 'dawn';
@@ -359,7 +401,9 @@ export function updateNight(run, dt, input = {}) {
       const stats = statsOf(run);
       let speciesId = pickSpeciesId(
         currentSpot(run), currentPhase(run), bait.depth01, stats.glowLure, run.rng);
-      if ((speciesId === 'koi' || speciesId === 'moon') && run.rng() > 1 / stats.rareBoost) {
+      // Lantern curiosity, and during the storm rare fish commit freely.
+      if ((speciesId === 'koi' || speciesId === 'moon') && !stormAt(run.minute)
+        && run.rng() > 1 / stats.rareBoost) {
         speciesId = 'trout';
       }
       bait.speciesId = speciesId;

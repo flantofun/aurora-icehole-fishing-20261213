@@ -56,10 +56,16 @@ function handleEvents() {
     else if (event.type === 'surge') sfx.surge();
     else if (event.type === 'snap') sfx.snap();
     else if (event.type === 'escape' || event.type === 'missed' || event.type === 'spook') sfx.escape();
-    else if (event.type === 'catch') {
+    else if (event.type === 'storm') {
+      sfx.dawn();
+      burst(478, 120, '#40ffb0', 60);
+      burst(478, 120, '#8affd8', 30);
+    } else if (event.type === 'catch') {
       sfx.land();
-      burst(628, 286, '#ffffff', 34);
-      burst(628, 286, '#ffd98a', 16);
+      const legend = event.entry && event.entry.speciesId === 'moon';
+      burst(628, 286, '#ffffff', legend ? 90 : 34);
+      burst(628, 286, '#ffd98a', legend ? 60 : 16);
+      if (event.entry && event.entry.newSpecies) burst(628, 200, '#40ffb0', 40);
     } else if (event.type === 'buy') { sfx.buy(); burst(478, 200, '#8ae8b0', 18); }
     else if (event.type === 'spot') sfx.spot();
     else if (event.type === 'dawn') sfx.dawn();
